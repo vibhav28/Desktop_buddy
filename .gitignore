@@ -1,0 +1,11 @@
+
+exit()
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+.vscode/
+.idea/
+assets/characters/private/
+*.log
+chopper.db
