@@ -17,6 +17,7 @@ DEFAULTS = {
     "height": 230,
     "appearance_override": "auto",
     "position": None,
+    "peek_mode": False,
 }
 
 

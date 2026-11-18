@@ -27,6 +27,7 @@ class CharacterWindow(QWidget):
         self._press_global = None
         self._moved = False
         self._hop_anim = None
+        self.peek_controller = None
         self._image = None
         self._appearance = None
 
@@ -171,6 +172,13 @@ class CharacterWindow(QWidget):
             )
             group.addAction(action)
             appearance_menu.addAction(action)
+
+        if self.peek_controller is not None:
+            peek_action = QAction("Peek mode (hide until hovered)", self)
+            peek_action.setCheckable(True)
+            peek_action.setChecked(self.peek_controller.enabled)
+            peek_action.triggered.connect(self.peek_controller.set_enabled)
+            menu.addAction(peek_action)
 
         menu.addSeparator()
 

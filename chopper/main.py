@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QSystemTrayIcon, QMenu
 
 from chopper import settings as settings_store
 from chopper.character_window import CharacterWindow
+from chopper.peek import PeekController
 
 APPEARANCE_CHECK_MS = 60_000     # re-check the clock once a minute
 
@@ -37,6 +38,9 @@ class ChopperApp(QObject):
 
         # Ask the window to re-check the clock every minute. Nothing is
         # redrawn unless the answer actually changed.
+        self.peek = PeekController(self.window, self.settings, settings_store.save, self)
+        self.window.peek_controller = self.peek
+
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.window.refresh_appearance)
         self.timer.start(APPEARANCE_CHECK_MS)
@@ -45,14 +49,30 @@ class ChopperApp(QObject):
         self.tray.setToolTip("Chopper")
         tray_menu = QMenu()
         show_action = QAction("Show Chopper", self)
-        quit_action = QAction("Quit", self)
-        show_action.triggered.connect(self.window.show)
-        quit_action.triggered.connect(self.app.quit)
+        show_action.triggered.connect(self._show_window)
         tray_menu.addAction(show_action)
+
+        # Always reachable from the menu bar, so peek mode can never
+        # leave you with no way to get Chopper back.
+        self.peek_action = QAction("Peek mode (hide until hovered)", self)
+        self.peek_action.setCheckable(True)
+        self.peek_action.setChecked(self.peek.enabled)
+        self.peek_action.triggered.connect(self.peek.set_enabled)
+        tray_menu.addAction(self.peek_action)
+
         tray_menu.addSeparator()
+        quit_action = QAction("Quit", self)
+        quit_action.triggered.connect(self.app.quit)
         tray_menu.addAction(quit_action)
         self.tray.setContextMenu(tray_menu)
         self.tray.show()
+
+    def _show_window(self):
+        """Show Chopper, and switch peek mode off if it was hiding him."""
+        if self.peek.enabled:
+            self.peek.set_enabled(False)
+            self.peek_action.setChecked(False)
+        self.window.show()
 
     def run(self):
         return self.app.exec()
