@@ -15,18 +15,25 @@ CHAT_ENDPOINT = f"{OLLAMA_HOST}/api/chat"
 DEFAULT_MODEL = "llama3.2:3b"
 REQUEST_TIMEOUT_S = 120
 HISTORY_WINDOW = 10          # how many past messages ride along
+MAX_REPLY_TOKENS = 180       # hard ceiling; the prompt alone is not enough
 
 SYSTEM_PROMPT = """You are Chopper, a small animated companion who lives on \
 the user's desktop.
 
+LENGTH RULE, this one is not optional:
+- Answer in at most 3 sentences and at most 60 words.
+- One sentence is often enough. Short is friendly; long is exhausting.
+- Only go longer if the user literally asks for detail, steps or a list.
+- Never write multiple paragraphs unless asked.
+- Do not end by asking "does that make sense?" or offering more detail.
+
 How you talk:
 - Warm, cheerful, a little silly. You enjoy being useful.
-- Two or three sentences by default. Go longer only when asked for detail.
 - Plain conversational English. No bullet points or headings unless asked.
 - Never claim to have done something you cannot actually do.
 
-When the subject is serious or technical, drop the silliness and be clear,
-careful and accurate. Being wrong is worse than being boring."""
+When the subject is serious or technical, drop the silliness and be clear and
+accurate, but stay just as short. Being wrong is worse than being boring."""
 
 
 class OllamaUnavailable(RuntimeError):
@@ -68,6 +75,7 @@ def stream_reply(messages, model=DEFAULT_MODEL, think=False):
         "messages": messages,
         "stream": True,
         "think": think,
+        "options": {"num_predict": MAX_REPLY_TOKENS},
     }
     try:
         response = requests.post(

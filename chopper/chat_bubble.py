@@ -6,12 +6,13 @@ from PySide6.QtWidgets import (
     QPushButton, QScrollArea, QFrame, QSizePolicy,
 )
 
-from chopper import llm
+from chopper import llm, storage
 from chopper.worker import ReplyWorker
 
 BUBBLE_WIDTH = 340
 BUBBLE_HEIGHT = 420
 GAP_FROM_CHARACTER = 12
+HISTORY_ON_SCREEN = 20      # past messages redrawn when the bubble opens
 
 STYLE = """
 #panel {
@@ -19,7 +20,8 @@ STYLE = """
     border: 2px solid rgba(255, 150, 160, 200);
     border-radius: 18px;
 }
-#status { color: #9a8f88; font-size: 11px; }
+#status { color: #8a9a8d; font-size: 11px; }
+#status[state="offline"] { color: #b4564e; font-weight: 600; }
 QLabel[role="user"] {
     background-color: rgba(255, 221, 228, 255);
     border-radius: 12px; padding: 7px 10px; color: #3b3330;
@@ -50,7 +52,8 @@ class ChatBubble(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._history = []          # [{"role": ..., "content": ...}]
+        storage.init_db()
+        self._history = storage.recent_messages(HISTORY_ON_SCREEN)
         self._worker = None
         self._streaming_label = None
 
@@ -62,6 +65,7 @@ class ChatBubble(QWidget):
         self.resize(BUBBLE_WIDTH, BUBBLE_HEIGHT)
         self.setStyleSheet(STYLE)
         self._build_ui()
+        self._restore_history()
 
     # ---------- layout ----------
 
@@ -77,7 +81,7 @@ class ChatBubble(QWidget):
         inner.setContentsMargins(12, 10, 12, 12)
         inner.setSpacing(8)
 
-        self.status = QLabel("checking...", panel)
+        self.status = QLabel("online", panel)
         self.status.setObjectName("status")
         inner.addWidget(self.status)
 
@@ -108,6 +112,9 @@ class ChatBubble(QWidget):
         self.stop_button.clicked.connect(self.stop)
         self.stop_button.setEnabled(False)
         row.addWidget(self.stop_button)
+        self.clear_button = QPushButton("Clear", panel)
+        self.clear_button.clicked.connect(self.clear_history)
+        row.addWidget(self.clear_button)
         inner.addLayout(row)
 
     # ---------- placement ----------
@@ -124,11 +131,14 @@ class ChatBubble(QWidget):
         self.move(x, y)
 
     def refresh_status(self):
+        """The offline/online indicator the PRD asks for. Quiet when fine."""
         online = llm.is_available()
-        self.status.setText(
-            f"local model: {llm.DEFAULT_MODEL}" if online
-            else "offline - Ollama is not running"
-        )
+        self.status.setText("online" if online
+                            else "offline - Ollama is not running")
+        self.status.setToolTip(f"local model: {llm.DEFAULT_MODEL}")
+        self.status.setProperty("state", "online" if online else "offline")
+        self.status.style().unpolish(self.status)
+        self.status.style().polish(self.status)
 
     # ---------- messages ----------
 
@@ -157,6 +167,7 @@ class ChatBubble(QWidget):
 
         messages = llm.build_messages(self._history, text)
         self._history.append({"role": "user", "content": text})
+        storage.add_message("user", text)
         self._streaming_label = self._add_message("", "chopper")
 
         self._worker = ReplyWorker(messages, parent=self)
@@ -180,9 +191,10 @@ class ChatBubble(QWidget):
 
     def _on_done(self):
         if self._streaming_label is not None:
-            self._history.append(
-                {"role": "assistant", "content": self._streaming_label.text()}
-            )
+            reply = self._streaming_label.text()
+            if reply:
+                self._history.append({"role": "assistant", "content": reply})
+                storage.add_message("assistant", reply)
         self._finish()
 
     def _on_failed(self, message):
@@ -202,7 +214,14 @@ class ChatBubble(QWidget):
         self.refresh_status()
         self.input.setFocus()
 
+    def _restore_history(self):
+        """Redraw past messages so reopening the bubble is not a blank slate."""
+        for entry in self._history:
+            role = "user" if entry["role"] == "user" else "chopper"
+            self._add_message(entry["content"], role)
+
     def clear_history(self):
+        storage.clear_messages()
         self._history.clear()
         while self.messages.count() > 1:
             item = self.messages.takeAt(0)

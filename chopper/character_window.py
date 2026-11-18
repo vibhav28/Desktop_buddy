@@ -29,6 +29,7 @@ class CharacterWindow(QWidget):
         self._hop_anim = None
         self.peek_controller = None
         self.on_open_chat = None
+        self.on_moved = None
         self._image = None
         self._appearance = None
 
@@ -125,6 +126,8 @@ class CharacterWindow(QWidget):
         if (current - self._press_global).manhattanLength() > DRAG_THRESHOLD_PX:
             self._moved = True
         self.move(current - self._drag_offset)
+        if self.on_moved:
+            self.on_moved()
 
     def mouseReleaseEvent(self, event):
         if self._drag_offset is None:

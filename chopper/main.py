@@ -41,6 +41,7 @@ class ChopperApp(QObject):
         # redrawn unless the answer actually changed.
         self.bubble = ChatBubble()
         self.window.on_open_chat = self.toggle_chat
+        self.window.on_moved = self.reposition_chat
 
         self.peek = PeekController(self.window, self.settings, settings_store.save, self)
         self.window.peek_controller = self.peek
@@ -74,6 +75,14 @@ class ChopperApp(QObject):
         tray_menu.addAction(quit_action)
         self.tray.setContextMenu(tray_menu)
         self.tray.show()
+
+    def reposition_chat(self):
+        """Keep the bubble beside Chopper while he is dragged around."""
+        if not self.bubble.isVisible():
+            return
+        screen = self.window.screen() or self.app.primaryScreen()
+        self.bubble.position_near(self.window.geometry(),
+                                  screen.availableGeometry())
 
     def toggle_chat(self):
         """Open the bubble beside Chopper, or close it if already open."""
