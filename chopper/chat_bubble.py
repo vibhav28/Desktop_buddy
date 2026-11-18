@@ -6,7 +6,9 @@ from PySide6.QtWidgets import (
     QPushButton, QScrollArea, QFrame, QSizePolicy,
 )
 
-from chopper import llm, storage
+from chopper import llm, permissions, storage
+from chopper.approval_dialog import ApprovalDialog
+from chopper.permissions import ActionRequest, InvalidRequest, NotApproved
 from chopper.worker import ReplyWorker
 
 BUBBLE_WIDTH = 340
@@ -29,6 +31,10 @@ QLabel[role="user"] {
 QLabel[role="chopper"] {
     background-color: rgba(228, 240, 255, 255);
     border-radius: 12px; padding: 7px 10px; color: #26303b;
+}
+QLabel[role="tool"] {
+    background-color: rgba(238, 236, 255, 255);
+    border-radius: 12px; padding: 7px 10px; color: #37305e;
 }
 QLabel[role="error"] {
     background-color: rgba(255, 228, 228, 255);
@@ -53,6 +59,7 @@ class ChatBubble(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         storage.init_db()
+        permissions.init_audit()
         self._history = storage.recent_messages(HISTORY_ON_SCREEN)
         self._worker = None
         self._streaming_label = None
@@ -173,6 +180,7 @@ class ChatBubble(QWidget):
         self._worker = ReplyWorker(messages, parent=self)
         self._worker.chunk.connect(self._on_chunk)
         self._worker.done.connect(self._on_done)
+        self._worker.tool_requested.connect(self._on_tool_requested)
         self._worker.failed.connect(self._on_failed)
         self._worker.start()
 
@@ -185,13 +193,48 @@ class ChatBubble(QWidget):
             self._worker.stop()
 
     def _on_chunk(self, piece):
-        """Runs on the main thread, because it came in on a signal."""
-        self._streaming_label.setText(self._streaming_label.text() + piece)
+        """Runs on the main thread, because it came in on a signal.
+
+        The label can vanish underneath us: Clear deletes it, and the
+        approval dialog runs a nested event loop during which _finish()
+        may already have run. Both are guarded here.
+        """
+        label = self._streaming_label
+        if label is None:
+            return
+        try:
+            label.setText(label.text() + piece)
+        except RuntimeError:          # the C++ widget was deleted
+            self._streaming_label = None
+            return
         self._scroll_to_bottom()
+
+    def _on_tool_requested(self, name, arguments):
+        """The model asked for a tool. Nothing has happened yet."""
+        request = permissions.normalise(ActionRequest(name, dict(arguments)))
+        try:
+            tool = permissions.validate(request)
+            description = tool.describe(request.arguments)
+        except InvalidRequest as exc:
+            self._add_message(f"Chopper asked for something I won't allow: {exc}",
+                              "error")
+            return
+
+        approval = ApprovalDialog.ask(request, tool, description, parent=self)
+        try:
+            result = permissions.run(request, approval=approval)
+            self._add_message(f"Done: {result}", "tool")
+        except NotApproved:
+            self._add_message(f"Cancelled: {description}", "tool")
+        except InvalidRequest as exc:
+            self._add_message(f"Blocked: {exc}", "error")
 
     def _on_done(self):
         if self._streaming_label is not None:
-            reply = self._streaming_label.text()
+            try:
+                reply = self._streaming_label.text()
+            except RuntimeError:      # deleted by Clear mid-reply
+                reply = ""
             if reply:
                 self._history.append({"role": "assistant", "content": reply})
                 storage.add_message("assistant", reply)
@@ -220,7 +263,28 @@ class ChatBubble(QWidget):
             role = "user" if entry["role"] == "user" else "chopper"
             self._add_message(entry["content"], role)
 
+    def shutdown(self):
+        """Stop any running reply. Called before the app quits.
+
+        Without this, Qt destroys a QThread that is still running and the
+        app crashes on exit instead of closing cleanly.
+        """
+        if self._worker is not None:
+            self._worker.stop()
+            self._worker.wait(3000)
+            self._worker = None
+        self._streaming_label = None
+
     def clear_history(self):
+        # Stop first: otherwise the worker keeps writing to a label this
+        # method is about to delete.
+        if self._worker is not None:
+            self._worker.stop()
+            self._worker.wait(2000)
+            self._worker = None
+        self._streaming_label = None
+        self.send_button.setEnabled(True)
+        self.stop_button.setEnabled(False)
         storage.clear_messages()
         self._history.clear()
         while self.messages.count() > 1:

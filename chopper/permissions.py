@@ -105,6 +105,23 @@ def recent_audit(limit=20):
     return [dict(r) for r in rows]
 
 
+def normalise(request):
+    """A copy of the request with arguments coerced to their declared types.
+
+    Call this before validate() on anything that came from the model.
+    It changes representation, never meaning: the allowlist, ranges and
+    choices are all still enforced afterwards by validate().
+    """
+    tool = tools.get(request.tool)
+    if tool is None or not isinstance(request.arguments, dict):
+        return request                  # validate() will reject it properly
+    cleaned = dict(request.arguments)
+    for param in tool.params:
+        if param.name in cleaned:
+            cleaned[param.name] = param.coerce(cleaned[param.name])
+    return ActionRequest(request.tool, cleaned)
+
+
 def validate(request):
     """Return the Tool, or raise InvalidRequest. Never returns something unsafe."""
     if not isinstance(request.arguments, dict):

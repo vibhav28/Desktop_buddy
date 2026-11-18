@@ -49,8 +49,13 @@ class CharacterWindow(QWidget):
 
     # ---------- placement ----------
 
+    def _screen_rect(self):
+        """Never trust screen() alone: it is None before the window shows."""
+        screen = self.screen() or QApplication.primaryScreen()
+        return screen.availableGeometry()
+
     def _restore_position(self):
-        screen = self.screen().availableGeometry()
+        screen = self._screen_rect()
         saved = self._settings.get("position")
         if saved:
             self.move(*self._clamp_to_screen(saved[0], saved[1], screen))
@@ -65,7 +70,7 @@ class CharacterWindow(QWidget):
         is no longer connected) can put Chopper somewhere you cannot
         reach him.
         """
-        screen = screen or self.screen().availableGeometry()
+        screen = screen or self._screen_rect()
         x = max(screen.left(), min(x, screen.right() - self.width()))
         y = max(screen.top(), min(y, screen.bottom() - self.height()))
         return x, y
@@ -163,9 +168,12 @@ class CharacterWindow(QWidget):
 
     def contextMenuEvent(self, event):
         menu = QMenu(self)
+        # Parented to self, so without this every right-click
+        # leaves another menu alive until the app quits.
+        menu.setAttribute(Qt.WA_DeleteOnClose)
 
         appearance_menu = menu.addMenu("Appearance")
-        group = QActionGroup(self)
+        group = QActionGroup(menu)
         group.setExclusive(True)
         current = self._settings.get("appearance_override", appear.AUTO)
         for label, value in (

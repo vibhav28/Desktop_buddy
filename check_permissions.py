@@ -54,6 +54,18 @@ attempt("open Keychain", ActionRequest("open_app", {"name": "Keychain Access"}))
 print("\n10. Low risk, allowlisted app, no approval needed by default?")
 attempt("open Notes", ActionRequest("open_app", {"name": "Notes"}))
 
+print("\n11. Model sent the number as a string (normalised first)")
+attempt("volume '30'",
+        perm.normalise(ActionRequest("set_volume", {"level": "30"})))
+
+print("\n12. Wrong capitalisation on an allowlisted app")
+attempt("open notes",
+        perm.normalise(ActionRequest("open_app", {"name": "notes"})))
+
+print("\n13. Still nonsense after normalising")
+attempt("volume 'loud'",
+        perm.normalise(ActionRequest("set_volume", {"level": "loud"})))
+
 print("\n--- audit log ---")
 for row in perm.recent_audit(12):
     print(f"{row['outcome']:9} {row['tool']:12} {row['detail'][:60]}")

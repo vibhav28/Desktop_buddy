@@ -32,6 +32,7 @@ class ChopperApp(QObject):
         super().__init__()
         self.app = QApplication(sys.argv)
         self.app.setQuitOnLastWindowClosed(False)
+        self.app.aboutToQuit.connect(self._shutdown)
 
         self.settings = settings_store.load()
         self.window = CharacterWindow(self.settings, settings_store.save)
@@ -44,6 +45,7 @@ class ChopperApp(QObject):
         self.window.on_moved = self.reposition_chat
 
         self.peek = PeekController(self.window, self.settings, settings_store.save, self)
+        self.peek.also_hide = [self.bubble]
         self.window.peek_controller = self.peek
 
         self.timer = QTimer(self)
@@ -75,6 +77,10 @@ class ChopperApp(QObject):
         tray_menu.addAction(quit_action)
         self.tray.setContextMenu(tray_menu)
         self.tray.show()
+
+    def _shutdown(self):
+        """Let any in-flight reply finish or stop before Qt tears down."""
+        self.bubble.shutdown()
 
     def reposition_chat(self):
         """Keep the bubble beside Chopper while he is dragged around."""

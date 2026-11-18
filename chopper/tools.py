@@ -40,6 +40,37 @@ class Param:
     minimum: float | None = None
     maximum: float | None = None
 
+    def coerce(self, value):
+        """Normalise a value to this parameter's declared type, strictly.
+
+        Small models routinely send 30 as "30", or "notes" when the
+        allowed value is "Notes". Fixing representation here is safe
+        because check() still enforces type, range and choices after.
+        Anything that cannot be converted cleanly is left alone and
+        rejected, so "loud" never becomes a number.
+        """
+        if self.kind is int and isinstance(value, str):
+            text = value.strip()
+            if text.lstrip("-").isdigit():
+                return int(text)
+        elif self.kind is float and isinstance(value, (int, str)):
+            if not isinstance(value, bool):
+                try:
+                    return float(value)
+                except (TypeError, ValueError):
+                    return value
+        elif self.kind is str and isinstance(value, (int, float)):
+            if not isinstance(value, bool):
+                return str(value)
+
+        # Match a choice regardless of capitalisation, returning the
+        # canonical spelling so the approval dialog reads correctly.
+        if self.kind is str and self.choices and isinstance(value, str):
+            for choice in self.choices:
+                if isinstance(choice, str) and choice.lower() == value.strip().lower():
+                    return choice
+        return value
+
     def check(self, value):
         """Raise ValueError if this value is not acceptable. No exceptions."""
         if self.kind is int and isinstance(value, bool):
@@ -138,3 +169,43 @@ def catalogue():
         args = ", ".join(f"{p.name}: {p.kind.__name__}" for p in tool.params)
         lines.append(f"- {tool.name}({args}) - {tool.summary}")
     return "\n".join(lines)
+
+
+JSON_TYPES = {int: "integer", str: "string", float: "number", bool: "boolean"}
+
+
+def ollama_schema():
+    """The registry, in the shape Ollama's tool-calling API expects.
+
+    This is only how we *describe* the tools to the model. It is not what
+    enforces anything: permissions.validate() re-checks every argument in
+    Python, because a description is a hint and a check is a rule.
+    """
+    schema = []
+    for tool in REGISTRY.values():
+        properties = {}
+        required = []
+        for param in tool.params:
+            entry = {"type": JSON_TYPES.get(param.kind, "string")}
+            if param.choices:
+                entry["enum"] = list(param.choices)
+            if param.minimum is not None:
+                entry["minimum"] = param.minimum
+            if param.maximum is not None:
+                entry["maximum"] = param.maximum
+            properties[param.name] = entry
+            if param.required:
+                required.append(param.name)
+        schema.append({
+            "type": "function",
+            "function": {
+                "name": tool.name,
+                "description": tool.summary,
+                "parameters": {
+                    "type": "object",
+                    "properties": properties,
+                    "required": required,
+                },
+            },
+        })
+    return schema

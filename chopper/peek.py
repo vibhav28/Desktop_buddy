@@ -56,13 +56,20 @@ class PeekController(QObject):
         self._parked = window.geometry()
         self._away_ticks = 0
         self._debug_tick = 0
+        # Widgets that should disappear along with the character.
+        self.also_hide = []
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
         self._timer.start(POLL_INTERVAL_MS)
 
         if self.enabled:
-            self._window.hide()
+            self._hide_all()
+
+    def _hide_all(self):
+        self._window.hide()
+        for widget in self.also_hide:
+            widget.hide()
 
     @property
     def enabled(self):
@@ -75,7 +82,7 @@ class PeekController(QObject):
             self._on_settings_changed(self._settings)
         if value:
             self._parked = self._window.geometry()
-            self._window.hide()
+            self._hide_all()
         else:
             self._window.show()
         self._away_ticks = 0
@@ -117,8 +124,12 @@ class PeekController(QObject):
             else:
                 self._away_ticks += 1
                 if self._away_ticks >= HIDE_DELAY_TICKS:
-                    self._window.hide()
-                    self._away_ticks = 0
+                    # Do not yank him away mid-conversation.
+                    if any(w.isVisible() for w in self.also_hide):
+                        self._away_ticks = 0
+                    else:
+                        self._window.hide()
+                        self._away_ticks = 0
         else:
             if trigger_rect(self._parked, self._screen_rect()).contains(cursor):
                 self._window.move(self._parked.topLeft())

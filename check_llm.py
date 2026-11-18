@@ -12,7 +12,7 @@ print("Ollama reachable:", llm.is_available())
 msgs = llm.build_messages([], "Hi! Who are you, in one sentence?")
 start = time.time()
 reply = llm.complete(msgs)
-print(f"\n--- llama3.2:3b ({time.time() - start:.1f}s) ---")
+print(f"\n--- {llm.DEFAULT_MODEL} ({time.time() - start:.1f}s) ---")
 print(reply)
 
 msgs2 = llm.build_messages([], "In one sentence, what is a virtual environment?")
