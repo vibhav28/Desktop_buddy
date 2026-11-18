@@ -1,6 +1,6 @@
 """The transparent, draggable window that shows Chopper on screen."""
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QSize
 from PySide6.QtGui import QPixmap, QAction, QPainter, QColor
 from PySide6.QtWidgets import QWidget, QMenu, QApplication
 
@@ -36,7 +36,15 @@ class CharacterWindow(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         if self._image and not self._image.isNull():
-            painter.drawPixmap(self.rect(), self._image)
+            dpr = self.devicePixelRatio()
+            target = QSize(int(self.width() * dpr), int(self.height() * dpr))
+            scaled = self._image.scaled(
+                target, Qt.KeepAspectRatio, Qt.SmoothTransformation
+            )
+            scaled.setDevicePixelRatio(dpr)
+            x = int((self.width() - scaled.width() / dpr) / 2)
+            y = int((self.height() - scaled.height() / dpr) / 2)
+            painter.drawPixmap(x, y, scaled)
         else:
             painter.setBrush(QColor(255, 140, 90, 230))
             painter.setPen(Qt.NoPen)

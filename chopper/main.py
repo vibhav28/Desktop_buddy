@@ -1,12 +1,24 @@
 """Entry point: start the Qt app and show the character window."""
 
 import sys
+from datetime import datetime
+from pathlib import Path
 
 from PySide6.QtCore import QObject
 from PySide6.QtGui import QAction, QIcon, QPixmap, QPainter, QColor
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon, QMenu
 
 from chopper.character_window import CharacterWindow
+
+ASSETS = Path(__file__).parent / "assets" / "private"
+
+
+def current_appearance_image():
+    """Return the PNG path for the current hour, or None if it is missing."""
+    hour = datetime.now().hour
+    name = "chopper_day.png" if 7 <= hour < 19 else "chopper_night.png"
+    path = ASSETS / name
+    return str(path) if path.exists() else None
 
 
 def _tray_icon_pixmap():
@@ -27,7 +39,7 @@ class ChopperApp(QObject):
         self.app = QApplication(sys.argv)
         self.app.setQuitOnLastWindowClosed(False)
 
-        self.window = CharacterWindow()
+        self.window = CharacterWindow(current_appearance_image())
         self.window.show()
 
         self.tray = QSystemTrayIcon(QIcon(_tray_icon_pixmap()))
