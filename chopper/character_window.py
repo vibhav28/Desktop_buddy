@@ -1,20 +1,34 @@
 """The transparent, draggable window that shows Chopper on screen."""
 
-from PySide6.QtCore import Qt, QSize
-from PySide6.QtGui import QPixmap, QAction, QPainter, QColor
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QSize, QPoint, QPropertyAnimation, QEasingCurve
+from PySide6.QtGui import QPixmap, QAction, QActionGroup, QPainter, QColor
 from PySide6.QtWidgets import QWidget, QMenu, QApplication
+
+from chopper import appearance as appear
+
+ASSETS = Path(__file__).parent / "assets" / "private"
+
+# How far the mouse may travel before a click counts as a drag.
+DRAG_THRESHOLD_PX = 4
+HOP_HEIGHT_PX = 18
+HOP_DURATION_MS = 320
 
 
 class CharacterWindow(QWidget):
     """Frameless, transparent, always-on-top window showing the character."""
 
-    WIDTH = 200
-    HEIGHT = 230
-
-    def __init__(self, image_path=None):
+    def __init__(self, settings, on_settings_changed=None):
         super().__init__()
+        self._settings = settings
+        self._on_settings_changed = on_settings_changed
         self._drag_offset = None
-        self._image = QPixmap(image_path) if image_path else None
+        self._press_global = None
+        self._moved = False
+        self._hop_anim = None
+        self._image = None
+        self._appearance = None
 
         self.setWindowFlags(
             Qt.FramelessWindowHint
@@ -22,15 +36,59 @@ class CharacterWindow(QWidget):
             | Qt.Tool
         )
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.resize(self.WIDTH, self.HEIGHT)
-        self._place_top_left()
+        # macOS hides Qt.Tool windows whenever the app is not frontmost.
+        # This attribute turns that off (NSWindow.hidesOnDeactivate = false).
+        self.setAttribute(Qt.WA_MacAlwaysShowToolWindow, True)
 
-    def _place_top_left(self):
+        self.resize(self._settings["width"], self._settings["height"])
+        self._restore_position()
+        self.refresh_appearance()
+
+    # ---------- placement ----------
+
+    def _restore_position(self):
         screen = self.screen().availableGeometry()
+        saved = self._settings.get("position")
+        if saved:
+            self.move(*self._clamp_to_screen(saved[0], saved[1], screen))
+            return
         margin = 20
-        x = screen.left() + margin
-        y = screen.top() + margin
-        self.move(x, y)
+        self.move(screen.left() + margin, screen.top() + margin)
+
+    def _clamp_to_screen(self, x, y, screen=None):
+        """Keep the whole window inside the visible screen area.
+
+        Without this, a position saved near an edge (or on a display that
+        is no longer connected) can put Chopper somewhere you cannot
+        reach him.
+        """
+        screen = screen or self.screen().availableGeometry()
+        x = max(screen.left(), min(x, screen.right() - self.width()))
+        y = max(screen.top(), min(y, screen.bottom() - self.height()))
+        return x, y
+
+    # ---------- appearance ----------
+
+    def refresh_appearance(self):
+        """Pick the right image for right now. Repaint only if it changed."""
+        wanted = appear.resolve_appearance(
+            self._settings.get("appearance_override", appear.AUTO)
+        )
+        if wanted == self._appearance:
+            return
+        self._appearance = wanted
+        path = ASSETS / f"chopper_{wanted}.png"
+        self._image = QPixmap(str(path)) if path.exists() else None
+        self.update()
+
+    def set_override(self, override):
+        """Called by the Appearance menu. Automatic, Day or Night."""
+        self._settings["appearance_override"] = override
+        self._appearance = None          # force refresh_appearance to reload
+        self.refresh_appearance()
+        self._save()
+
+    # ---------- painting ----------
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -50,25 +108,84 @@ class CharacterWindow(QWidget):
             painter.setPen(Qt.NoPen)
             painter.drawEllipse(self.rect().adjusted(20, 20, -20, -20))
 
+    # ---------- mouse ----------
+
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
-            self._drag_offset = event.globalPosition().toPoint() - self.pos()
+            self._press_global = event.globalPosition().toPoint()
+            self._drag_offset = self._press_global - self.pos()
+            self._moved = False
 
     def mouseMoveEvent(self, event):
-        if self._drag_offset is not None:
-            new_pos = event.globalPosition().toPoint() - self._drag_offset
-            self.move(new_pos)
+        if self._drag_offset is None:
+            return
+        current = event.globalPosition().toPoint()
+        if (current - self._press_global).manhattanLength() > DRAG_THRESHOLD_PX:
+            self._moved = True
+        self.move(current - self._drag_offset)
 
     def mouseReleaseEvent(self, event):
+        if self._drag_offset is None:
+            return
         self._drag_offset = None
+        if self._moved:
+            x, y = self._clamp_to_screen(self.x(), self.y())
+            self.move(x, y)
+            self._settings["position"] = [x, y]
+            self._save()
+        else:
+            self._hop()
+
+    def _hop(self):
+        """A small jump, so a click gets a reaction."""
+        if self._hop_anim and self._hop_anim.state() == QPropertyAnimation.Running:
+            return
+        start = self.pos()
+        peak = QPoint(start.x(), start.y() - HOP_HEIGHT_PX)
+        anim = QPropertyAnimation(self, b"pos", self)
+        anim.setDuration(HOP_DURATION_MS)
+        anim.setKeyValueAt(0.0, start)
+        anim.setKeyValueAt(0.5, peak)
+        anim.setKeyValueAt(1.0, start)
+        anim.setEasingCurve(QEasingCurve.OutQuad)
+        self._hop_anim = anim
+        anim.start()
 
     def contextMenuEvent(self, event):
         menu = QMenu(self)
-        hide_action = QAction("Hide", self)
-        quit_action = QAction("Quit Chopper", self)
-        hide_action.triggered.connect(self.hide)
-        quit_action.triggered.connect(QApplication.quit)
-        menu.addAction(hide_action)
+
+        appearance_menu = menu.addMenu("Appearance")
+        group = QActionGroup(self)
+        group.setExclusive(True)
+        current = self._settings.get("appearance_override", appear.AUTO)
+        for label, value in (
+            ("Automatic", appear.AUTO),
+            ("Day", appear.DAY),
+            ("Night", appear.NIGHT),
+        ):
+            action = QAction(label, self)
+            action.setCheckable(True)
+            action.setChecked(current == value)
+            action.triggered.connect(
+                lambda checked=False, v=value: self.set_override(v)
+            )
+            group.addAction(action)
+            appearance_menu.addAction(action)
+
         menu.addSeparator()
+
+        hide_action = QAction("Hide", self)
+        hide_action.triggered.connect(self.hide)
+        menu.addAction(hide_action)
+
+        quit_action = QAction("Quit Chopper", self)
+        quit_action.triggered.connect(QApplication.quit)
         menu.addAction(quit_action)
+
         menu.exec(event.globalPos())
+
+    # ---------- persistence ----------
+
+    def _save(self):
+        if self._on_settings_changed:
+            self._on_settings_changed(self._settings)

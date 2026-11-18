@@ -1,27 +1,19 @@
-"""Entry point: start the Qt app and show the character window."""
+"""Entry point: start the Qt app, show the character, keep it up to date."""
 
 import sys
-from datetime import datetime
-from pathlib import Path
 
-from PySide6.QtCore import QObject
+from PySide6.QtCore import QObject, QTimer
 from PySide6.QtGui import QAction, QIcon, QPixmap, QPainter, QColor
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon, QMenu
 
+from chopper import settings as settings_store
 from chopper.character_window import CharacterWindow
 
-ASSETS = Path(__file__).parent / "assets" / "private"
-
-
-def current_appearance_image():
-    """Return the PNG path for the current hour, or None if it is missing."""
-    hour = datetime.now().hour
-    name = "chopper_day.png" if 7 <= hour < 19 else "chopper_night.png"
-    path = ASSETS / name
-    return str(path) if path.exists() else None
+APPEARANCE_CHECK_MS = 60_000     # re-check the clock once a minute
 
 
 def _tray_icon_pixmap():
+    """A small orange dot so the menu bar icon is visible."""
     pixmap = QPixmap(22, 22)
     pixmap.fill(QColor(0, 0, 0, 0))
     painter = QPainter(pixmap)
@@ -39,14 +31,21 @@ class ChopperApp(QObject):
         self.app = QApplication(sys.argv)
         self.app.setQuitOnLastWindowClosed(False)
 
-        self.window = CharacterWindow(current_appearance_image())
+        self.settings = settings_store.load()
+        self.window = CharacterWindow(self.settings, settings_store.save)
         self.window.show()
 
-        self.tray = QSystemTrayIcon(QIcon(_tray_icon_pixmap()))
+        # Ask the window to re-check the clock every minute. Nothing is
+        # redrawn unless the answer actually changed.
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.window.refresh_appearance)
+        self.timer.start(APPEARANCE_CHECK_MS)
+
+        self.tray = QSystemTrayIcon(QIcon(_tray_icon_pixmap()), self)
         self.tray.setToolTip("Chopper")
         tray_menu = QMenu()
-        show_action = QAction("Show Chopper")
-        quit_action = QAction("Quit")
+        show_action = QAction("Show Chopper", self)
+        quit_action = QAction("Quit", self)
         show_action.triggered.connect(self.window.show)
         quit_action.triggered.connect(self.app.quit)
         tray_menu.addAction(show_action)
