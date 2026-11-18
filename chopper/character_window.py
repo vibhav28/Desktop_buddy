@@ -28,6 +28,7 @@ class CharacterWindow(QWidget):
         self._moved = False
         self._hop_anim = None
         self.peek_controller = None
+        self.on_open_chat = None
         self._image = None
         self._appearance = None
 
@@ -137,6 +138,11 @@ class CharacterWindow(QWidget):
         else:
             self._hop()
 
+    def mouseDoubleClickEvent(self, event):
+        """Double click opens the chat bubble, per the agreed click mapping."""
+        if event.button() == Qt.LeftButton and self.on_open_chat:
+            self.on_open_chat()
+
     def _hop(self):
         """A small jump, so a click gets a reaction."""
         if self._hop_anim and self._hop_anim.state() == QPropertyAnimation.Running:
@@ -172,6 +178,11 @@ class CharacterWindow(QWidget):
             )
             group.addAction(action)
             appearance_menu.addAction(action)
+
+        if self.on_open_chat is not None:
+            talk_action = QAction("Talk to Chopper", self)
+            talk_action.triggered.connect(lambda: self.on_open_chat())
+            menu.addAction(talk_action)
 
         if self.peek_controller is not None:
             peek_action = QAction("Peek mode (hide until hovered)", self)

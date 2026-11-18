@@ -1,0 +1,210 @@
+"""The speech bubble Chopper talks through."""
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import (
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
+    QPushButton, QScrollArea, QFrame, QSizePolicy,
+)
+
+from chopper import llm
+from chopper.worker import ReplyWorker
+
+BUBBLE_WIDTH = 340
+BUBBLE_HEIGHT = 420
+GAP_FROM_CHARACTER = 12
+
+STYLE = """
+#panel {
+    background-color: rgba(255, 252, 248, 242);
+    border: 2px solid rgba(255, 150, 160, 200);
+    border-radius: 18px;
+}
+#status { color: #9a8f88; font-size: 11px; }
+QLabel[role="user"] {
+    background-color: rgba(255, 221, 228, 255);
+    border-radius: 12px; padding: 7px 10px; color: #3b3330;
+}
+QLabel[role="chopper"] {
+    background-color: rgba(228, 240, 255, 255);
+    border-radius: 12px; padding: 7px 10px; color: #26303b;
+}
+QLabel[role="error"] {
+    background-color: rgba(255, 228, 228, 255);
+    border-radius: 12px; padding: 7px 10px; color: #7a2b2b;
+}
+QLineEdit {
+    border: 1px solid rgba(0,0,0,40); border-radius: 13px;
+    padding: 6px 11px; background: white; color: #2b2422;
+}
+QPushButton {
+    border: none; border-radius: 13px; padding: 6px 13px;
+    background: rgba(255, 150, 160, 220); color: white; font-weight: 600;
+}
+QPushButton:disabled { background: rgba(0,0,0,28); color: rgba(0,0,0,90); }
+QScrollArea { border: none; background: transparent; }
+"""
+
+
+class ChatBubble(QWidget):
+    """A frameless speech bubble that sits beside the character."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._history = []          # [{"role": ..., "content": ...}]
+        self._worker = None
+        self._streaming_label = None
+
+        self.setWindowFlags(
+            Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
+        )
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_MacAlwaysShowToolWindow, True)
+        self.resize(BUBBLE_WIDTH, BUBBLE_HEIGHT)
+        self.setStyleSheet(STYLE)
+        self._build_ui()
+
+    # ---------- layout ----------
+
+    def _build_ui(self):
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+
+        panel = QFrame(self)
+        panel.setObjectName("panel")
+        outer.addWidget(panel)
+
+        inner = QVBoxLayout(panel)
+        inner.setContentsMargins(12, 10, 12, 12)
+        inner.setSpacing(8)
+
+        self.status = QLabel("checking...", panel)
+        self.status.setObjectName("status")
+        inner.addWidget(self.status)
+
+        self.scroll = QScrollArea(panel)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        inner.addWidget(self.scroll, 1)
+
+        self.messages_host = QWidget()
+        self.messages = QVBoxLayout(self.messages_host)
+        self.messages.setContentsMargins(0, 0, 0, 0)
+        self.messages.setSpacing(6)
+        self.messages.addStretch(1)
+        self.scroll.setWidget(self.messages_host)
+
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        self.input = QLineEdit(panel)
+        self.input.setPlaceholderText("Say something to Chopper...")
+        self.input.returnPressed.connect(self.send)
+        row.addWidget(self.input, 1)
+
+        self.send_button = QPushButton("Send", panel)
+        self.send_button.clicked.connect(self.send)
+        row.addWidget(self.send_button)
+
+        self.stop_button = QPushButton("Stop", panel)
+        self.stop_button.clicked.connect(self.stop)
+        self.stop_button.setEnabled(False)
+        row.addWidget(self.stop_button)
+        inner.addLayout(row)
+
+    # ---------- placement ----------
+
+    def position_near(self, character_rect, screen_rect):
+        """Sit beside the character, flipping sides if there is no room."""
+        x = character_rect.right() + GAP_FROM_CHARACTER
+        if x + self.width() > screen_rect.right():
+            x = character_rect.left() - self.width() - GAP_FROM_CHARACTER
+        x = max(screen_rect.left(), min(x, screen_rect.right() - self.width()))
+
+        y = character_rect.center().y() - self.height() // 2
+        y = max(screen_rect.top(), min(y, screen_rect.bottom() - self.height()))
+        self.move(x, y)
+
+    def refresh_status(self):
+        online = llm.is_available()
+        self.status.setText(
+            f"local model: {llm.DEFAULT_MODEL}" if online
+            else "offline - Ollama is not running"
+        )
+
+    # ---------- messages ----------
+
+    def _add_message(self, text, role):
+        label = QLabel(text)
+        label.setWordWrap(True)
+        label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        label.setProperty("role", role)
+        label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
+        self.messages.insertWidget(self.messages.count() - 1, label)
+        QTimer.singleShot(0, self._scroll_to_bottom)
+        return label
+
+    def _scroll_to_bottom(self):
+        bar = self.scroll.verticalScrollBar()
+        bar.setValue(bar.maximum())
+
+    # ---------- talking ----------
+
+    def send(self):
+        text = self.input.text().strip()
+        if not text or self._worker is not None:
+            return
+        self.input.clear()
+        self._add_message(text, "user")
+
+        messages = llm.build_messages(self._history, text)
+        self._history.append({"role": "user", "content": text})
+        self._streaming_label = self._add_message("", "chopper")
+
+        self._worker = ReplyWorker(messages, parent=self)
+        self._worker.chunk.connect(self._on_chunk)
+        self._worker.done.connect(self._on_done)
+        self._worker.failed.connect(self._on_failed)
+        self._worker.start()
+
+        self.send_button.setEnabled(False)
+        self.stop_button.setEnabled(True)
+        self.status.setText("thinking...")
+
+    def stop(self):
+        if self._worker is not None:
+            self._worker.stop()
+
+    def _on_chunk(self, piece):
+        """Runs on the main thread, because it came in on a signal."""
+        self._streaming_label.setText(self._streaming_label.text() + piece)
+        self._scroll_to_bottom()
+
+    def _on_done(self):
+        if self._streaming_label is not None:
+            self._history.append(
+                {"role": "assistant", "content": self._streaming_label.text()}
+            )
+        self._finish()
+
+    def _on_failed(self, message):
+        if self._streaming_label is not None and not self._streaming_label.text():
+            self._streaming_label.setProperty("role", "error")
+            self._streaming_label.setText(message)
+            self._streaming_label.style().polish(self._streaming_label)
+        else:
+            self._add_message(message, "error")
+        self._finish()
+
+    def _finish(self):
+        self._worker = None
+        self._streaming_label = None
+        self.send_button.setEnabled(True)
+        self.stop_button.setEnabled(False)
+        self.refresh_status()
+        self.input.setFocus()
+
+    def clear_history(self):
+        self._history.clear()
+        while self.messages.count() > 1:
+            item = self.messages.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()

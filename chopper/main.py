@@ -7,6 +7,7 @@ from PySide6.QtGui import QAction, QIcon, QPixmap, QPainter, QColor
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon, QMenu
 
 from chopper import settings as settings_store
+from chopper.chat_bubble import ChatBubble
 from chopper.character_window import CharacterWindow
 from chopper.peek import PeekController
 
@@ -38,6 +39,9 @@ class ChopperApp(QObject):
 
         # Ask the window to re-check the clock every minute. Nothing is
         # redrawn unless the answer actually changed.
+        self.bubble = ChatBubble()
+        self.window.on_open_chat = self.toggle_chat
+
         self.peek = PeekController(self.window, self.settings, settings_store.save, self)
         self.window.peek_controller = self.peek
 
@@ -51,6 +55,10 @@ class ChopperApp(QObject):
         show_action = QAction("Show Chopper", self)
         show_action.triggered.connect(self._show_window)
         tray_menu.addAction(show_action)
+
+        talk_action = QAction("Talk to Chopper", self)
+        talk_action.triggered.connect(self.toggle_chat)
+        tray_menu.addAction(talk_action)
 
         # Always reachable from the menu bar, so peek mode can never
         # leave you with no way to get Chopper back.
@@ -66,6 +74,20 @@ class ChopperApp(QObject):
         tray_menu.addAction(quit_action)
         self.tray.setContextMenu(tray_menu)
         self.tray.show()
+
+    def toggle_chat(self):
+        """Open the bubble beside Chopper, or close it if already open."""
+        if self.bubble.isVisible():
+            self.bubble.hide()
+            return
+        screen = self.window.screen() or self.app.primaryScreen()
+        self.bubble.position_near(self.window.geometry(),
+                                  screen.availableGeometry())
+        self.bubble.refresh_status()
+        self.bubble.show()
+        self.bubble.raise_()
+        self.bubble.activateWindow()
+        self.bubble.input.setFocus()
 
     def _show_window(self):
         """Show Chopper, and switch peek mode off if it was hiding him."""
